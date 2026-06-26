@@ -12,6 +12,5 @@ main_menu = InlineKeyboardMarkup(inline_keyboard=[
 step_keyboard = InlineKeyboardMarkup(inline_keyboard=[
     [
         InlineKeyboardButton(text="🔙 Назад", callback_data="back_step"),
-        InlineKeyboardButton(text="🔄 Пройти шаг заново", callback_data="redo_step")
     ]
 ])

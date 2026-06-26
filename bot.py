@@ -6,10 +6,14 @@ from handlers import start, help, survey
 from database import init_db  
 
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    level=logging.INFO
+)
 
 init_db()
 
+logger = logging.getLogger(__name__)
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
 
@@ -18,7 +22,7 @@ dp.include_router(survey.router)
 dp.include_router(start.router)
 
 async def main():
-    print("Бот запущен...")
+    logger.info("Бот запущен...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":

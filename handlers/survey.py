@@ -44,7 +44,7 @@ STEP_MESSAGES = {
 async def start_survey(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     await state.set_state(SurveyForm.full_name)
-    print("Состояние установлено:", await state.get_state()) 
+    logger.info(f"Состояние установлено: {await state.get_state()}") 
     await callback.message.edit_text(
         "📝 Введите ваше ФИО:",
         reply_markup=step_keyboard
@@ -54,12 +54,12 @@ async def start_survey(callback: CallbackQuery, state: FSMContext):
 # === ОБРАБОТЧИКИ ДЛЯ КАЖДОГО ШАГА ===
 @router.message(SurveyForm.full_name)
 async def get_full_name(message: Message, state: FSMContext):
-    print("Хендлер full_name вызван!")  # ← добавить
     if not message.text.strip():
         await message.answer("❌ ФИО не может быть пустым. Введите снова:")
         return
     await state.update_data(full_name=message.text.strip())
     await state.set_state(SurveyForm.age)
+    logger.info(f"Состояние установлено: {await state.get_state()}") 
     await message.answer(
         "📝 Введите ваш возраст:",
         reply_markup=step_keyboard
@@ -74,6 +74,7 @@ async def get_age(message: Message, state: FSMContext):
             raise ValueError
         await state.update_data(age=age)
         await state.set_state(SurveyForm.city)
+        logger.info(f"Состояние установлено: {await state.get_state()}") 
         await message.answer(
             "📝 Введите ваш родной город:",
             reply_markup=step_keyboard
@@ -89,6 +90,7 @@ async def get_city(message: Message, state: FSMContext):
         return
     await state.update_data(city=message.text.strip())
     await state.set_state(SurveyForm.contacts)
+    logger.info(f"Состояние установлено: {await state.get_state()}") 
     await message.answer(
         "📝 Введите ваши контакты (телефон или Telegram):",
         reply_markup=step_keyboard
@@ -102,6 +104,7 @@ async def get_contacts(message: Message, state: FSMContext):
         return
     await state.update_data(contacts=message.text.strip())
     await state.set_state(SurveyForm.experience)
+    logger.info(f"Состояние установлено: {await state.get_state()}")
     await message.answer(
         "📝 Введите ваш стаж работы (в годах):",
         reply_markup=step_keyboard
@@ -116,6 +119,7 @@ async def get_experience(message: Message, state: FSMContext):
             raise ValueError
         await state.update_data(experience=experience)
         await state.set_state(SurveyForm.last_job)
+        logger.info(f"Состояние установлено: {await state.get_state()}")
         await message.answer(
             "📝 Введите ваше последнее место работы:",
             reply_markup=step_keyboard
@@ -131,6 +135,7 @@ async def get_last_job(message: Message, state: FSMContext):
         return
     await state.update_data(last_job=message.text.strip())
     await state.set_state(SurveyForm.desired_position)
+    logger.info(f"Состояние установлено: {await state.get_state()}")
     await message.answer(
         "📝 Введите желаемую должность:",
         reply_markup=step_keyboard
@@ -144,6 +149,7 @@ async def get_desired_position(message: Message, state: FSMContext):
         return
     await state.update_data(desired_position=message.text.strip())
     await state.set_state(SurveyForm.salary)
+    logger.info(f"Состояние установлено: {await state.get_state()}")
     await message.answer(
         "📝 Введите ожидаемую зарплату (в рублях):",
         reply_markup=step_keyboard
@@ -158,6 +164,7 @@ async def get_salary(message: Message, state: FSMContext):
             raise ValueError
         await state.update_data(salary=salary)
         await state.set_state(SurveyForm.skills)
+        logger.info(f"Состояние установлено: {await state.get_state()}")
         await message.answer(
             "📝 Введите ваши сильные качества (через запятую):",
             reply_markup=step_keyboard
@@ -173,6 +180,7 @@ async def get_skills(message: Message, state: FSMContext):
         return
     await state.update_data(skills=message.text.strip())
     await state.set_state(SurveyForm.education)
+    logger.info(f"Состояние установлено: {await state.get_state()}")
     await message.answer(
         "📝 Введите ваше образование (ВУЗ, специальность):",
         reply_markup=step_keyboard
@@ -186,6 +194,7 @@ async def get_education(message: Message, state: FSMContext):
         return
     await state.update_data(education=message.text.strip())
     await state.set_state(SurveyForm.reason)
+    logger.info(f"Состояние установлено: {await state.get_state()}")
     await message.answer(
         "📝 Введите причину смены работы:",
         reply_markup=step_keyboard
@@ -199,6 +208,7 @@ async def get_reason(message: Message, state: FSMContext):
         return
     await state.update_data(reason=message.text.strip())
     await state.set_state(SurveyForm.resume_link)
+    logger.info(f"Состояние установлено: {await state.get_state()}")
     await message.answer(
         "📝 Вставьте ссылку на резюме (или напишите 'нет'):",
         reply_markup=step_keyboard
@@ -215,6 +225,7 @@ async def get_resume_link(message: Message, state: FSMContext):
     
     # Получаем все данные
     data = await state.get_data()
+    logger.info(f"Все данные были успешно получены:\n {data}")
     
     candidate_id = save_candidate(data)
     
@@ -245,7 +256,7 @@ async def back_step(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     
     current_state = await state.get_state()
-    if current_state is None:
+    if current_state is None:   
         await callback.message.edit_text("❌ Нет шага для возврата")
         return
     
@@ -253,38 +264,21 @@ async def back_step(callback: CallbackQuery, state: FSMContext):
     if prev_state is None:
         await callback.message.edit_text("❌ Это первый шаг, назад нельзя")
         return
-    
+        
     await state.set_state(prev_state)
+
     data = await state.get_data()
-    prev_answer = data.get(prev_state.name)
-    
+    prev_answer = data.get(prev_state.state.split(':')[-1])
+    print(prev_answer)
+
     msg = f"📝 {STEP_MESSAGES[prev_state]}"
     if prev_answer:
         msg += f"\n\n📌 Твой предыдущий ответ: {prev_answer}"
-    
+
+ 
+       
     await callback.message.edit_text(msg, reply_markup=step_keyboard)
 
-
-# === НАВИГАЦИЯ: ПРОЙТИ ЗАНОВО ===
-@router.callback_query(F.data == "redo_step")
-async def redo_step(callback: CallbackQuery, state: FSMContext):
-    await callback.answer()
-    
-    current_state = await state.get_state()
-    if current_state is None:
-        await callback.message.edit_text("❌ Нет активного шага")
-        return
-    
-    data = await state.get_data()
-    state_key = current_state.name
-    if state_key in data:
-        del data[state_key]
-        await state.set_data(data)
-    
-    await callback.message.edit_text(
-        f"🔄 Хорошо, давай заново.\n{STEP_MESSAGES[current_state]}",
-        reply_markup=step_keyboard
-    )
 
 
 # === ПОМОЩЬ (кнопка) ===
