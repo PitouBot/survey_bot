@@ -3,13 +3,14 @@ from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
 from states import SurveyForm
-from keyboards import main_menu, step_keyboard
+from keyboards import main_menu, get_step_keyboard
 from database import save_candidate 
 
 router = Router()
 logger = logging.getLogger(__name__) 
 
-# === СЛОВАРИ ДЛЯ НАВИГАЦИИ ===
+
+# СЛОВАРИ ДЛЯ НАВИГАЦИИ 
 PREV_STATE = {
     SurveyForm.age: SurveyForm.full_name,
     SurveyForm.city: SurveyForm.age,
@@ -39,7 +40,62 @@ STEP_MESSAGES = {
     SurveyForm.resume_link: "Вставьте ссылку на резюме (или напишите 'нет'):",
 }
 
-# === НАЧАЛО ОПРОСА (кнопка) ===
+
+# РАБОТА С ИСТОРИЕЙ 
+async def add_to_history(state: FSMContext, step: str):
+    """Добавляет шаг в историю"""
+    data = await state.get_data()
+    history = data.get("history", [])
+    history.append(step)
+    await state.update_data(history=history)
+
+
+async def get_history(state: FSMContext) -> list:
+    """Возвращает историю (или пустой список)"""
+    data = await state.get_data()
+    return data.get("history", [])
+
+
+async def pop_from_history(state: FSMContext) -> str | None:
+    """Забирает последний шаг из истории"""
+    data = await state.get_data()
+    history = data.get("history", [])
+    if not history:
+        return None
+    step = history.pop()
+    await state.update_data(history=history)
+    return step
+
+
+async def clear_history(state: FSMContext):
+    """Очищает историю (при завершении опроса)"""
+    await state.update_data(history=[])
+
+
+async def has_forward_history(state: FSMContext) -> bool:
+    """Проверяет, есть ли шаги в истории для кнопки «Вперёд»"""
+    data = await state.get_data()
+    history = data.get("history", [])
+    return len(history) > 0
+
+
+async def get_step_message(state: FSMContext, step_state: str) -> str:
+    """
+    Возвращает сообщение для шага с сохранённым ответом, если он есть.
+    step_state — строка состояния (например, SurveyForm.contacts)
+    """
+    data = await state.get_data()
+    state_name = step_state.split(':')[-1]  
+    prev_answer = data.get(state_name)
+    
+    msg = f"📝 {STEP_MESSAGES[step_state]}"
+    if prev_answer:
+        msg += f"\n\n📌 Твой ответ: {prev_answer}"
+    
+    return msg
+
+
+# НАЧАЛО ОПРОСА
 @router.callback_query(F.data == "start_survey")
 async def start_survey(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
@@ -47,23 +103,37 @@ async def start_survey(callback: CallbackQuery, state: FSMContext):
     logger.info(f"Состояние установлено: {await state.get_state()}") 
     await callback.message.edit_text(
         "📝 Введите ваше ФИО:",
-        reply_markup=step_keyboard
+        reply_markup=get_step_keyboard()
     )
 
 
-# === ОБРАБОТЧИКИ ДЛЯ КАЖДОГО ШАГА ===
+# ОБРАБОТЧИКИ ДЛЯ КАЖДОГО ШАГА 
 @router.message(SurveyForm.full_name)
 async def get_full_name(message: Message, state: FSMContext):
-    if not message.text.strip():
-        await message.answer("❌ ФИО не может быть пустым. Введите снова:")
-        return
     await state.update_data(full_name=message.text.strip())
-    await state.set_state(SurveyForm.age)
-    logger.info(f"Состояние установлено: {await state.get_state()}") 
-    await message.answer(
-        "📝 Введите ваш возраст:",
-        reply_markup=step_keyboard
-    )
+
+    if await has_forward_history(state):
+        next_state = await pop_from_history(state) 
+        await state.set_state(next_state)
+
+        msg = await get_step_message(state, next_state)
+        has_forward = await has_forward_history(state)
+        
+        await message.answer(
+            msg,
+            reply_markup=get_step_keyboard(has_forward)
+        )
+
+
+    else:    
+        await state.set_state(SurveyForm.age)
+        logger.info(f"Состояние установлено: {await state.get_state()}") 
+
+
+        await message.answer(
+            "📝 Введите ваш возраст:",
+            reply_markup=get_step_keyboard()
+        )
 
 
 @router.message(SurveyForm.age)
@@ -73,12 +143,26 @@ async def get_age(message: Message, state: FSMContext):
         if age < 14 or age > 100:
             raise ValueError
         await state.update_data(age=age)
-        await state.set_state(SurveyForm.city)
-        logger.info(f"Состояние установлено: {await state.get_state()}") 
-        await message.answer(
-            "📝 Введите ваш родной город:",
-            reply_markup=step_keyboard
-        )
+
+        if await has_forward_history(state):
+            next_state = await pop_from_history(state) 
+            await state.set_state(next_state)
+
+            msg = await get_step_message(state, next_state)
+            has_forward = await has_forward_history(state)
+            
+            await message.answer(
+                msg,
+                reply_markup=get_step_keyboard(has_forward)
+            )
+        else:
+            await state.set_state(SurveyForm.city)
+            logger.info(f"Состояние установлено: {await state.get_state()}") 
+
+            await message.answer(
+                "📝 Введите ваш родной город:",
+                reply_markup=get_step_keyboard()
+            )
     except ValueError:
         await message.answer("❌ Введите корректный возраст (число от 14 до 100):")
     
@@ -89,12 +173,26 @@ async def get_city(message: Message, state: FSMContext):
         await message.answer("❌ Город не может быть пустым. Введите снова:")
         return
     await state.update_data(city=message.text.strip())
-    await state.set_state(SurveyForm.contacts)
-    logger.info(f"Состояние установлено: {await state.get_state()}") 
-    await message.answer(
-        "📝 Введите ваши контакты (телефон или Telegram):",
-        reply_markup=step_keyboard
-    )
+
+    if await has_forward_history(state):
+        next_state = await pop_from_history(state) 
+        await state.set_state(next_state)
+
+        msg = await get_step_message(state, next_state)
+        has_forward = await has_forward_history(state)
+        
+        await message.answer(
+            msg,
+            reply_markup=get_step_keyboard(has_forward)
+        )
+    else:
+        await state.set_state(SurveyForm.contacts)
+        logger.info(f"Состояние установлено: {await state.get_state()}") 
+
+        await message.answer(
+            "📝 Введите ваши контакты (телефон или Telegram):",
+            reply_markup=get_step_keyboard()
+        )
 
 
 @router.message(SurveyForm.contacts)
@@ -103,12 +201,26 @@ async def get_contacts(message: Message, state: FSMContext):
         await message.answer("❌ Контакты не могут быть пустыми. Введите снова:")
         return
     await state.update_data(contacts=message.text.strip())
-    await state.set_state(SurveyForm.experience)
-    logger.info(f"Состояние установлено: {await state.get_state()}")
-    await message.answer(
-        "📝 Введите ваш стаж работы (в годах):",
-        reply_markup=step_keyboard
-    )
+
+    if await has_forward_history(state):
+        next_state = await pop_from_history(state) 
+        await state.set_state(next_state)
+
+        msg = await get_step_message(state, next_state)
+        has_forward = await has_forward_history(state)
+        
+        await message.answer(
+            msg,
+            reply_markup=get_step_keyboard(has_forward)
+        )
+    else:
+        await state.set_state(SurveyForm.experience)
+        logger.info(f"Состояние установлено: {await state.get_state()}")
+
+        await message.answer(
+            "📝 Введите ваш стаж работы (в годах):",
+            reply_markup=get_step_keyboard()
+        )
 
 
 @router.message(SurveyForm.experience)
@@ -118,12 +230,26 @@ async def get_experience(message: Message, state: FSMContext):
         if experience < 0 or experience > 60:
             raise ValueError
         await state.update_data(experience=experience)
-        await state.set_state(SurveyForm.last_job)
-        logger.info(f"Состояние установлено: {await state.get_state()}")
-        await message.answer(
-            "📝 Введите ваше последнее место работы:",
-            reply_markup=step_keyboard
-        )
+
+        if await has_forward_history(state):
+            next_state = await pop_from_history(state) 
+            await state.set_state(next_state)
+
+            msg = await get_step_message(state, next_state)
+            has_forward = await has_forward_history(state)
+            
+            await message.answer(
+                msg,
+                reply_markup=get_step_keyboard(has_forward)
+            )
+        else:
+            await state.set_state(SurveyForm.last_job)
+            logger.info(f"Состояние установлено: {await state.get_state()}")
+
+            await message.answer(
+                "📝 Введите ваше последнее место работы:",
+                reply_markup=get_step_keyboard()
+            )
     except ValueError:
         await message.answer("❌ Введите корректный стаж (число от 0 до 60):")
 
@@ -134,12 +260,26 @@ async def get_last_job(message: Message, state: FSMContext):
         await message.answer("❌ Поле не может быть пустым. Введите снова:")
         return
     await state.update_data(last_job=message.text.strip())
-    await state.set_state(SurveyForm.desired_position)
-    logger.info(f"Состояние установлено: {await state.get_state()}")
-    await message.answer(
-        "📝 Введите желаемую должность:",
-        reply_markup=step_keyboard
-    )
+
+    if await has_forward_history(state):
+        next_state = await pop_from_history(state) 
+        await state.set_state(next_state)
+
+        msg = await get_step_message(state, next_state)
+        has_forward = await has_forward_history(state)
+        
+        await message.answer(
+            msg,
+            reply_markup=get_step_keyboard(has_forward)
+        )
+    else:
+        await state.set_state(SurveyForm.desired_position)
+        logger.info(f"Состояние установлено: {await state.get_state()}")
+
+        await message.answer(
+            "📝 Введите желаемую должность:",
+            reply_markup=get_step_keyboard()
+        )
 
 
 @router.message(SurveyForm.desired_position)
@@ -148,12 +288,26 @@ async def get_desired_position(message: Message, state: FSMContext):
         await message.answer("❌ Поле не может быть пустым. Введите снова:")
         return
     await state.update_data(desired_position=message.text.strip())
-    await state.set_state(SurveyForm.salary)
-    logger.info(f"Состояние установлено: {await state.get_state()}")
-    await message.answer(
-        "📝 Введите ожидаемую зарплату (в рублях):",
-        reply_markup=step_keyboard
-    )
+
+    if await has_forward_history(state):
+        next_state = await pop_from_history(state) 
+        await state.set_state(next_state)
+
+        msg = await get_step_message(state, next_state)
+        has_forward = await has_forward_history(state)
+        
+        await message.answer(
+            msg,
+            reply_markup=get_step_keyboard(has_forward)
+        )
+    else:
+        await state.set_state(SurveyForm.salary)
+        logger.info(f"Состояние установлено: {await state.get_state()}")
+
+        await message.answer(
+            "📝 Введите ожидаемую зарплату (в рублях):",
+            reply_markup=get_step_keyboard()
+        )
 
 
 @router.message(SurveyForm.salary)
@@ -163,12 +317,26 @@ async def get_salary(message: Message, state: FSMContext):
         if salary <= 0:
             raise ValueError
         await state.update_data(salary=salary)
-        await state.set_state(SurveyForm.skills)
-        logger.info(f"Состояние установлено: {await state.get_state()}")
-        await message.answer(
-            "📝 Введите ваши сильные качества (через запятую):",
-            reply_markup=step_keyboard
-        )
+
+        if await has_forward_history(state):
+            next_state = await pop_from_history(state) 
+            await state.set_state(next_state)
+
+            msg = await get_step_message(state, next_state)
+            has_forward = await has_forward_history(state)
+            
+            await message.answer(
+                msg,
+                reply_markup=get_step_keyboard(has_forward)
+            )
+        else:
+            await state.set_state(SurveyForm.skills)
+            logger.info(f"Состояние установлено: {await state.get_state()}")
+
+            await message.answer(
+                "📝 Введите ваши сильные качества (через запятую):",
+                reply_markup=get_step_keyboard()
+            )
     except ValueError:
         await message.answer("❌ Введите корректную зарплату (число больше 0):")
 
@@ -179,12 +347,26 @@ async def get_skills(message: Message, state: FSMContext):
         await message.answer("❌ Поле не может быть пустым. Введите снова:")
         return
     await state.update_data(skills=message.text.strip())
-    await state.set_state(SurveyForm.education)
-    logger.info(f"Состояние установлено: {await state.get_state()}")
-    await message.answer(
-        "📝 Введите ваше образование (ВУЗ, специальность):",
-        reply_markup=step_keyboard
-    )
+
+    if await has_forward_history(state):
+        next_state = await pop_from_history(state) 
+        await state.set_state(next_state)
+
+        msg = await get_step_message(state, next_state)
+        has_forward = await has_forward_history(state)
+        
+        await message.answer(
+            msg,
+            reply_markup=get_step_keyboard(has_forward)
+        )
+    else:
+        await state.set_state(SurveyForm.education)
+        logger.info(f"Состояние установлено: {await state.get_state()}")
+
+        await message.answer(
+            "📝 Введите ваше образование (ВУЗ, специальность):",
+            reply_markup=get_step_keyboard()
+        )
 
 
 @router.message(SurveyForm.education)
@@ -193,12 +375,26 @@ async def get_education(message: Message, state: FSMContext):
         await message.answer("❌ Поле не может быть пустым. Введите снова:")
         return
     await state.update_data(education=message.text.strip())
-    await state.set_state(SurveyForm.reason)
-    logger.info(f"Состояние установлено: {await state.get_state()}")
-    await message.answer(
-        "📝 Введите причину смены работы:",
-        reply_markup=step_keyboard
-    )
+
+    if await has_forward_history(state):
+        next_state = await pop_from_history(state) 
+        await state.set_state(next_state)
+
+        msg = await get_step_message(state, next_state)
+        has_forward = await has_forward_history(state)
+        
+        await message.answer(
+            msg,
+            reply_markup=get_step_keyboard(has_forward)
+        )
+    else:
+        await state.set_state(SurveyForm.reason)
+        logger.info(f"Состояние установлено: {await state.get_state()}")
+
+        await message.answer(
+            "📝 Введите причину смены работы:",
+            reply_markup=get_step_keyboard()
+        )
 
 
 @router.message(SurveyForm.reason)
@@ -207,12 +403,26 @@ async def get_reason(message: Message, state: FSMContext):
         await message.answer("❌ Поле не может быть пустым. Введите снова:")
         return
     await state.update_data(reason=message.text.strip())
-    await state.set_state(SurveyForm.resume_link)
-    logger.info(f"Состояние установлено: {await state.get_state()}")
-    await message.answer(
-        "📝 Вставьте ссылку на резюме (или напишите 'нет'):",
-        reply_markup=step_keyboard
-    )
+
+    if await has_forward_history(state):
+        next_state = await pop_from_history(state) 
+        await state.set_state(next_state)
+
+        msg = await get_step_message(state, next_state)
+        has_forward = await has_forward_history(state)
+        
+        await message.answer(
+            msg,
+            reply_markup=get_step_keyboard(has_forward)
+        )
+    else:
+        await state.set_state(SurveyForm.resume_link)
+        logger.info(f"Состояние установлено: {await state.get_state()}")
+
+        await message.answer(
+            "📝 Вставьте ссылку на резюме (или напишите 'нет'):",
+            reply_markup=get_step_keyboard()
+        )
 
 
 @router.message(SurveyForm.resume_link)
@@ -250,50 +460,81 @@ async def get_resume_link(message: Message, state: FSMContext):
     await state.clear()
 
 
-# === НАВИГАЦИЯ: НАЗАД ===
-@router.callback_query(F.data == "back_step")
+# НАВИГАЦИЯ: НАЗАД 
+@router.callback_query(F.data == "back_step")                       
 async def back_step(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     
     current_state = await state.get_state()
-    if current_state is None:   
-        await callback.message.edit_text("❌ Нет шага для возврата")
+    if current_state is None:
+        await callback.message.edit_text("❌ Нет активного шага")
         return
     
+    # Сохраняем текущее состояние в историю (для кнопки «Вперёд»)
+    await add_to_history(state, current_state)
+    
+    # Находим предыдущий шаг
     prev_state = PREV_STATE.get(current_state)
     if prev_state is None:
         await callback.message.edit_text("❌ Это первый шаг, назад нельзя")
         return
-        
+    
+    # Переключаем состояние
     await state.set_state(prev_state)
-
+    
+    # Показываем сообщение с предыдущим ответом
     data = await state.get_data()
-    prev_answer = data.get(prev_state.state.split(':')[-1])
-    print(prev_answer)
-
+    state_name = prev_state.state.split(':')[-1]
+    prev_answer = data.get(state_name)
+    
     msg = f"📝 {STEP_MESSAGES[prev_state]}"
     if prev_answer:
         msg += f"\n\n📌 Твой предыдущий ответ: {prev_answer}"
 
- 
-       
-    await callback.message.edit_text(msg, reply_markup=step_keyboard)
-
-
-
-# === ПОМОЩЬ (кнопка) ===
-@router.callback_query(F.data == "help")
-async def show_help(callback: CallbackQuery):
-    await callback.answer()
+    
+    
+    # Проверяем, есть ли история (для кнопки «Вперёд»)
+    history = await get_history(state)
+    has_forward = len(history) > 0
+    
     await callback.message.edit_text(
-        "📋 *Справка*\n\n"
-        "📝 Нажми 'Начать опрос', чтобы заполнить анкету.\n"
-        "Бот задаст 12 вопросов о вас и сохранит данные.\n\n"
-        "✅ После заполнения анкета попадёт в базу данных.\n"
-        "❌ Если ошибся — используй кнопку 'Назад'.",
-        parse_mode="Markdown",
-        reply_markup=main_menu
+        msg,
+        reply_markup=get_step_keyboard(has_forward)
     )
+
+
+@router.callback_query(F.data == "forward_step")
+async def forward_step(callback: CallbackQuery, state: FSMContext):
+    await callback.answer()
+    
+    # Забираем последний шаг из истории
+    next_state = await pop_from_history(state)
+    
+    if next_state is None:
+        await callback.answer("❌ Нет шагов для возврата вперёд", show_alert=True)
+        return
+    
+    # Переключаем состояние
+    await state.set_state(next_state)
+    
+    # Показываем сообщение для этого шага
+    data = await state.get_data()
+    state_name = next_state.split(':')[-1]
+    prev_answer = data.get(state_name)
+    
+    msg = f"📝 {STEP_MESSAGES[next_state]}"
+    if prev_answer:
+        msg += f"\n\n📌 Твой ответ: {prev_answer}"
+    
+    # Проверяем, есть ли ещё история
+    history = await get_history(state)
+    has_forward = len(history) > 0
+    
+    await callback.message.edit_text(
+        msg,
+        reply_markup=get_step_keyboard(has_forward)
+    )
+
 
 
 

@@ -1,1 +1,1 @@
-from .inline import main_menu, step_keyboard
+from .inline import main_menu, get_step_keyboard
