@@ -2,7 +2,7 @@ import asyncio
 import logging
 from aiogram import Bot, Dispatcher
 from config import TOKEN
-from handlers import start, help, survey
+from handlers import start, help, survey, admin
 from database import init_db  
 
 
@@ -19,6 +19,7 @@ dp = Dispatcher()
 
 dp.include_router(help.router)
 dp.include_router(survey.router)
+dp.include_router(admin.router)
 dp.include_router(start.router)
 
 async def main():

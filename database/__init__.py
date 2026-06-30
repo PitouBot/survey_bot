@@ -1,1 +1,1 @@
-from .db import init_db, save_candidate, get_all_candidates, get_candidate_by_id
+from .db import init_db, save_candidate, get_all_candidates, get_candidate_by_id, search_candidates_by_name, clear_table

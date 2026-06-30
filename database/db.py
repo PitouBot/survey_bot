@@ -50,7 +50,7 @@ def save_candidate(data: dict) -> int:
         ))
         return cursor.lastrowid
 
-def get_all_candidates(limit: int = 10) -> list:
+def get_all_candidates(limit: int = 10) -> list:            # временно не используется
     """Возвращает последние limit анкет"""
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.execute("""
@@ -72,3 +72,20 @@ def get_candidate_by_id(candidate_id: int) -> dict | None:
             columns = [description[0] for description in cursor.description]
             return dict(zip(columns, row))
         return None
+    
+def search_candidates_by_name(name: str) -> list:
+    """Ищет анкеты по ФИО"""
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.execute("""
+            SELECT id, full_name, age, city, desired_position, salary, created_at
+            FROM candidates
+            WHERE full_name = ? COLLATE NOCASE
+            ORDER BY created_at DESC
+        """, (name,))
+        return cursor.fetchall()
+    
+def clear_table():
+    """Удаляет все записи из указанной таблицы"""
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(f"DELETE FROM candidates")
+        conn.commit()

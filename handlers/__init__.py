@@ -1,1 +1,1 @@
-from . import start, help, survey
+from . import start, help, survey, admin
